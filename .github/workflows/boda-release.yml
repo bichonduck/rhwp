@@ -1,0 +1,94 @@
+# Boda 전용 (원 저장소에는 없는 파일): Boda 보기 부품이 쓰는 @boda/rhwp-core 를 빌드한다.
+# 원 저장소 npm-publish.yml 의 build-wasm 과 같은 도구(rust-toolchain.toml, wasm-pack 0.15.0)로 빌드하고
+# boda/pack.sh 로 묶는다. 이 포크에서는 이 워크플로만 켜 둔다(원 저장소 워크플로는 꺼 둠).
+#   - 태그 v<원본 판>-boda.<N> push → 빌드 + GitHub 릴리스에 .tgz·SHA256SUMS 올림
+#   - 수동 실행(workflow_dispatch) → 빌드만, 결과는 실행의 artifact 로
+name: Boda engine package
+
+on:
+  push:
+    tags: ['v*-boda.*']
+  workflow_dispatch:
+    inputs:
+      n:
+        description: 'boda 판 번호 N (<원본 판>-boda.<N>)'
+        required: true
+        default: '0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: boda-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # 원 저장소와 같은 고정값
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        uses: ./.github/actions/install-wasm-pack
+
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: boda-wasm-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: boda-wasm-
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Resolve version
+        id: v
+        env:
+          INPUT_N: ${{ inputs.n }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == tag ]]; then n="${GITHUB_REF_NAME##*-boda.}"; else n="${INPUT_N}"; fi
+          [[ "${n}" =~ ^[0-9]+$ ]] || { echo "판 번호가 숫자가 아닙니다: ${n}" >&2; exit 1; }
+          upstream=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          if [[ "${GITHUB_REF_TYPE}" == tag && "${GITHUB_REF_NAME}" != "v${upstream}-boda.${n}" ]]; then
+            echo "태그 ${GITHUB_REF_NAME} 가 Cargo.toml 판 ${upstream} 과 맞지 않습니다" >&2; exit 1
+          fi
+          echo "n=${n}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build and pack
+        env:
+          N: ${{ steps.v.outputs.n }}
+        run: bash boda/pack.sh "${N}"
+
+      - name: Checksums
+        working-directory: boda/dist
+        run: |
+          sha256sum *.tgz | tee SHA256SUMS
+          tar -xzOf *.tgz package/rhwp_bg.wasm | sha256sum | sed 's/-$/rhwp_bg.wasm/' | tee -a SHA256SUMS
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: boda-rhwp-core
+          path: boda/dist/
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" boda/dist/*.tgz boda/dist/SHA256SUMS \
+            --title "${GITHUB_REF_NAME}" \
+            --notes "@boda/rhwp-core ${GITHUB_REF_NAME#v} — 커밋 ${GITHUB_SHA}. Boda packages/viewer/vendor/ 에 넣어 쓴다(포크 boda/README.md)."

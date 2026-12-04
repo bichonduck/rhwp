@@ -15,6 +15,13 @@ Boda 보기 부품(`@boda/viewer`)이 여기서 만든 `@boda/rhwp-core`를 쓴�
 
 ## 묶기
 
+보통은 GitHub Actions(`.github/workflows/boda-release.yml`)가 한다. 이 포크에서는 이 워크플로만 켜 두고 원 저장소 워크플로는 꺼 둔다.
+
+- 태그 `v<원본 판>-boda.<N>`을 push하면 Linux에서 빌드해 릴리스에 `.tgz`와 `SHA256SUMS`를 올린다.
+- 수동 실행(Actions → Boda engine package → Run workflow, N 입력)은 빌드만 하고 결과를 artifact로 남긴다.
+
+로컬에서 묶을 때(Windows에서 빌드하면 WASM 바이트가 CI와 조금 다를 수 있다):
+
 ```sh
 bash boda/pack.sh <N>        # wasm-pack 빌드 후 boda/dist/boda-rhwp-core-<판>.tgz
 SKIP_BUILD=1 bash boda/pack.sh <N>   # 이미 만든 pkg-boda/ 를 그대로 묶음
